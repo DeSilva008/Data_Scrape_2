@@ -1,0 +1,7 @@
+crawl4ai==0.4.248
+playwright>=1.49.0
+pandas>=2.2.0
+python-dotenv>=1.0.0
+# Optional: if you use OpenAI/Gemini for the "Scout" step
+openai>=1.60.0 
+google-generativeai>=0.8.3
