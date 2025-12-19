@@ -1,113 +1,100 @@
 import asyncio
 import json
-import pandas as pd
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, CacheMode
-from crawl4ai.extraction_strategy import JsonCssExtractionStrategy
 
 # ==========================================
-# 1. BRIGHT DATA CONFIGURATION
+# 1. PROXY CONFIGURATION (VERIFIED)
 # ==========================================
-# Replace these with your details from the Bright Data Dashboard
+# These are the credentials we confirmed work in your test script
+BRIGHT_DATA_USER = "brd-customer-hl_0449211a-zone-residential_proxy1"
+BRIGHT_DATA_PASS = "mzy3sl85aogi"
 BRIGHT_DATA_HOST = "brd.superproxy.io"
-BRIGHT_DATA_PORT = "22225" # Usually 22225 or 33335
-BRIGHT_DATA_USER = "brd-customer-YOUR_ID-zone-YOUR_ZONE" 
-BRIGHT_DATA_PASS = "YOUR_PASSWORD"
+BRIGHT_DATA_PORT = "33335"
 
 # Construct the Proxy URL
 PROXY_URL = f"http://{BRIGHT_DATA_USER}:{BRIGHT_DATA_PASS}@{BRIGHT_DATA_HOST}:{BRIGHT_DATA_PORT}"
 
 # ==========================================
-# 2. SCHEMA CONFIGURATION (Update from Scout)
+# 2. TARGET URLS
 # ==========================================
-# Paste the values you got from scout.py here.
-# Example values provided below (YOU MUST VERIFY THESE):
+URLS = [
+    "https://www.tripadvisor.com/Profile/Paradise697295",
+    "https://www.tripadvisor.com/Profile/clare441"
+]
+
+# ==========================================
+# 3. EXTRACTION STRATEGY
+# ==========================================
+# Simple CSS selector strategy to extract basic profile info
+# You can expand this schema later
 SCHEMA = {
-    "name": "tripadvisor_reviews",
-    "baseSelector": ".review-container", 
+    "name": "TripAdvisor Profile",
+    "baseSelector": "body",
     "fields": [
-        {"name": "date", "selector": ".ratingDate", "type": "attribute", "attribute": "title"},
-        {"name": "text", "selector": ".partial_entry", "type": "text"},
-        {"name": "rating", "selector": ".ui_bubble_rating", "type": "attribute", "attribute": "class"},
-        {"name": "hotel", "selector": ".title", "type": "text"},
-        {"name": "helpful", "selector": ".helpful_text", "type": "text"},
+        {
+            "name": "username",
+            "selector": "span.ui_header",  # Example selector, may need adjusting
+            "type": "text",
+        },
+        {
+            "name": "bio",
+            "selector": ".bio-text",       # Example selector
+            "type": "text",
+        }
     ]
 }
 
-# ==========================================
-# 3. INPUT DATA
-# ==========================================
-# In a real scenario, read this from a file: profiles = pd.read_csv("links.csv")['url'].tolist()
-TARGET_URLS = [
-    "https://www.tripadvisor.com/Profile/User1",
-    "https://www.tripadvisor.com/Profile/User2",
-    # Add your thousands of links here...
-]
-
 async def main():
-    print(f"🚀 Starting scrape of {len(TARGET_URLS)} profiles using Bright Data...")
+    print(f"🚀 Starting scrape of {len(URLS)} profiles using Bright Data...")
+    print(f"🔌 Proxy: {BRIGHT_DATA_HOST}:{BRIGHT_DATA_PORT}")
 
-    # --- Browser Config ---
-    # We set the proxy here. Bright Data handles the rotation automatically.
+    # --- FIX 1: Correct Browser Configuration ---
+    # We removed 'enable_stealth' and added 'ignore_https_errors'
     browser_conf = BrowserConfig(
-        headless=True,
-        proxy=PROXY_URL,
-        enable_stealth=True,  # Crucial for avoiding bot detection
-        viewport_width=1920,
-        viewport_height=1080
+        headless=True,       # Set to False if you want to see the browser open
+        verbose=True,
+        proxy=PROXY_URL,     # Passing the proxy directly to the browser
+        ignore_https_errors=True, # Critical for proxies to work without SSL errors
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9"
+        }
     )
 
-    # --- Run Config ---
+    # --- FIX 2: Crawler Run Configuration ---
+    # Adjust cache mode to ensure we actually hit the network
     run_conf = CrawlerRunConfig(
-        extraction_strategy=JsonCssExtractionStrategy(SCHEMA),
-        cache_mode=CacheMode.ENABLED, # Saves progress if script crashes
-        wait_for="css:.review-container", # Waits for reviews to load
-        page_timeout=60000, # 60 seconds timeout
+        cache_mode=CacheMode.BYPASS, 
+        # css_selector=SCHEMA["baseSelector"], # Optional: limit scrape to specific area
+        page_timeout=60000, # Give proxies more time (60 seconds)
     )
-
-    all_reviews = []
 
     async with AsyncWebCrawler(config=browser_conf) as crawler:
-        # We process in batches of 20 to keep memory low and speed high
-        batch_size = 20
-        
-        for i in range(0, len(TARGET_URLS), batch_size):
-            batch = TARGET_URLS[i:i+batch_size]
-            print(f"🔄 Processing batch {i} to {i+len(batch)}...")
+        for url in URLS:
+            try:
+                print(f"\n🔄 Crawling: {url}")
+                
+                # Execute the crawl
+                result = await crawler.arun(
+                    url=url,
+                    config=run_conf
+                )
 
-            # arun_many scrapes these 20 URLs in parallel
-            results = await crawler.arun_many(
-                urls=batch,
-                config=run_conf,
-                semaphore_count=10 # How many concurrent tabs to open
-            )
-
-            for res in results:
-                if res.success:
-                    try:
-                        data = json.loads(res.extracted_content)
-                        # Add metadata (which profile this came from)
-                        for item in data:
-                            item['source_url'] = res.url
-                        
-                        # Keep only top 5 reviews per profile
-                        all_reviews.extend(data[:5])
-                    except Exception as e:
-                        print(f"⚠️ Parse error for {res.url}: {e}")
+                if result.success:
+                    print("✅ Page loaded successfully!")
+                    
+                    # Print a snippet of the raw HTML to verify we aren't blocked
+                    # (TripAdvisor sometimes returns a 'Access Denied' HTML page)
+                    snippet = result.html[:200].replace('\n', ' ')
+                    print(f"   HTML Snippet: {snippet}...")
+                    
+                    # If using LLM extraction or CSS extraction, print results here:
+                    # print(result.extracted_content)
                 else:
-                    print(f"❌ Failed: {res.url} - {res.error_message}")
+                    print(f"❌ Failed to load page: {result.error_message}")
 
-    # ==========================================
-    # 4. SAVE RESULTS
-    # ==========================================
-    if all_reviews:
-        df = pd.DataFrame(all_reviews)
-        # Clean the Rating column (convert "bubble_50" to 5)
-        # df['rating'] = df['rating'].str.extract(r'(\d+)')
-        
-        df.to_csv("tripadvisor_data.csv", index=False)
-        print(f"\n✅ Done! Saved {len(df)} reviews to 'tripadvisor_data.csv'")
-    else:
-        print("\n⚠️ No data extracted. Check your CSS selectors.")
+            except Exception as e:
+                print(f"❌ Unexpected Error: {e}")
 
 if __name__ == "__main__":
     asyncio.run(main())
